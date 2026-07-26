@@ -786,7 +786,7 @@ let lottoExpanded = false;
 let visitCount = 0;
 let rosterLoaded = false;   // Firebase에서 명단을 한 번이라도 받았는지
 let scheduleLoaded = false; // Firebase에서 스케줄을 한 번이라도 받았는지 (받기 전에 자동배정하면 기존 데이터를 덮어씀!)
-const EDIT_PIN = 'mcnmcn77';
+const EDIT_PIN = 'mcn1234';
 let isUnlocked = false;
 let pinError = false;
 
@@ -1533,19 +1533,19 @@ function render(){
 
     <section class="card">
       <h2>📅 이번주 스케줄 (${fmtDate(thisWeekMonday).slice(5)} ~ ${fmtDate(dateForOffsetDayIndex(0,6)).slice(5)})</h2>
-      <p class="footnote" style="margin:-8px 0 12px; text-align:left;">"배정하기"를 눌러 명단에서 직접 골라 배정해주세요. 명단의 ① 순번을 참고하시면 편해요.</p>
+      <p class="footnote" style="margin:-8px 0 12px; text-align:left;"></p>
       ${thisWeekRowsHtml}
     </section>
 
     <section class="card">
       <h2>🔭 다음주 스케줄 (${fmtDate(nextWeekMonday).slice(5)} ~ ${fmtDate(dateForOffsetDayIndex(1,6)).slice(5)})</h2>
-      <p class="footnote" style="margin:-8px 0 12px; text-align:left;">이번주 배정자를 제외한 다음 순번으로 자동으로 미리 채워져요. "배정 취소" 후 직접 바꿀 수도 있어요.</p>
+      <p class="footnote" style="margin:-8px 0 12px; text-align:left;"></p>
       ${nextWeekRowsHtml}
     </section>
 
     <section class="card">
       <h2>연맹원 명단 (${waitingList.length}명)</h2>
-      <p class="footnote" style="margin:-8px 0 12px; text-align:left;">① 숫자는 순서 참고용이에요. 이름을 누르면 순서를 옮길 수 있고, 주황색은 이번주 배정된 사람이에요.</p>
+      <p class="footnote" style="margin:-8px 0 12px; text-align:left;"></p>
       ${waitingList.length ? `<div class="queue-list">${waitingPillsHtml}</div>` : '<div class="empty">아직 등록된 연맹원이 없습니다</div>'}
       ${isUnlocked ? `
         <div class="add-row">
@@ -1557,7 +1557,7 @@ function render(){
 
     <section class="card">
       <h2>알포 명단 (${officerList.length}명)</h2>
-      <p class="footnote" style="margin:-8px 0 12px; text-align:left;">① 숫자는 순서 참고용이에요. 이름을 누르면 순서를 옮길 수 있고, 주황색은 이번주 배정된 사람이에요.</p>
+      <p class="footnote" style="margin:-8px 0 12px; text-align:left;"></p>
       ${officerList.length ? `<div class="queue-list">${officerPillsHtml}</div>` : '<div class="empty">아직 등록된 알포가 없습니다</div>'}
       ${isUnlocked ? `
         <div class="add-row">
