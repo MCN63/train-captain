@@ -786,7 +786,8 @@ let lottoExpanded = false;
 let visitCount = 0;
 let rosterLoaded = false;   // Firebase에서 명단을 한 번이라도 받았는지
 let scheduleLoaded = false; // Firebase에서 스케줄을 한 번이라도 받았는지 (받기 전에 자동배정하면 기존 데이터를 덮어씀!)
-const EDIT_PIN = 'mcn1234';
+let dualRunMigrationDone = false; // 기존 1회차 스케줄을 1차/2차 구조로 한 번만 보완
+const EDIT_PIN = 'mcnmcn77';
 let isUnlocked = false;
 let pinError = false;
 
@@ -989,10 +990,15 @@ function removeMember(listName, idx){
     const newDays = { ...days };
     let dayChanged = false;
     Object.keys(newDays).forEach(k => {
-      if(newDays[k] && newDays[k].id === removedId && newDays[k].status === 'pending'){
-        delete newDays[k];
-        dayChanged = true;
-      }
+      const slots = getRunSlots(newDays[k]);
+      let slotChanged = false;
+      ['first','second'].forEach(runKey => {
+        if(slots[runKey]?.id === removedId && slots[runKey].status === 'pending'){
+          slots[runKey] = null;
+          slotChanged = true;
+        }
+      });
+      if(slotChanged){ newDays[k] = slots; dayChanged = true; }
     });
     if(dayChanged){
       newSchedules[wk] = { ...newSchedules[wk], days: newDays };
@@ -1048,10 +1054,12 @@ function renamePerson(listName, oldId, newIdRaw){
     const newDays = { ...days };
     let dayChanged = false;
     Object.keys(newDays).forEach(k => {
-      if(newDays[k] && newDays[k].id === oldId){
-        newDays[k] = { ...newDays[k], id: newId };
-        dayChanged = true;
-      }
+      const slots = getRunSlots(newDays[k]);
+      let slotChanged = false;
+      ['first','second'].forEach(runKey => {
+        if(slots[runKey]?.id === oldId){ slots[runKey] = { ...slots[runKey], id:newId }; slotChanged = true; }
+      });
+      if(slotChanged){ newDays[k] = slots; dayChanged = true; }
     });
     if(dayChanged){
       newSchedules[wk] = { ...newSchedules[wk], days: newDays };
@@ -1126,108 +1134,167 @@ function getDaysForWeek(weekKey){
   return getWeekEntry(weekKey).days || {};
 }
 
-// 관리자가 직접 요일에 사람을 배정/변경
-function assignDay(weekKey, dayKey, personId){
+// 각 날짜는 first/second 슬롯을 사용한다. 기존 {id,status,...} 데이터는 1차로 해석한다.
+function getRunSlots(dayInfo){
+  if(!dayInfo) return { first:null, second:null };
+  if(Object.prototype.hasOwnProperty.call(dayInfo, 'first') || Object.prototype.hasOwnProperty.call(dayInfo, 'second')){
+    return { first:dayInfo.first || null, second:dayInfo.second || null };
+  }
+  return { first:{ id:dayInfo.id, status:dayInfo.status || 'pending', companionId:dayInfo.companionId || '' }, second:null };
+}
+
+function assignDay(weekKey, dayKey, runKey, personId){
   if(!personId) return;
   const entry = getWeekEntry(weekKey);
-  const existing = entry.days[dayKey];
-  if(existing && existing.status !== 'pending') return; // 완료된 요일은 변경 불가
-  const newDays = { ...entry.days, [dayKey]: { id: personId, status: 'pending', companionId: '' } };
-  weekSchedules = { ...weekSchedules, [weekKey]: { ...entry, days: newDays } };
+  const dayInfo = entry.days[dayKey];
+  const slots = getRunSlots(dayInfo);
+  if(slots[runKey] && slots[runKey].status !== 'pending') return;
+  const otherKey = runKey === 'first' ? 'second' : 'first';
+  if(slots[otherKey] && slots[otherKey].id === personId){
+    alert('1차와 2차는 서로 다른 사람이어야 해요.');
+    return;
+  }
+  const pool = DAY_DEFS.find(d => d.key === dayKey)?.pool === 'officer' ? officerList : waitingList;
+  if(!pool.includes(personId)) return;
+  if(DAY_DEFS.find(d => d.key === dayKey)?.pool === 'officer' && DAY_DEFS.filter(d => d.pool === 'officer').some(d => ['first','second'].some(r => (d.key !== dayKey || r !== runKey) && getRunSlots(entry.days[d.key])[r]?.id === personId))){
+    alert('이미 이번 주말에 배정된 알포입니다.'); return;
+  }
+  slots[runKey] = { id:personId, status:'pending', companionId:'' };
+  const newDays = { ...entry.days, [dayKey]: slots };
+  const newManualCleared = (entry.manualCleared || []).filter(k => k !== `${dayKey}:${runKey}` && k !== dayKey);
+  weekSchedules = { ...weekSchedules, [weekKey]: { ...entry, days:newDays, manualCleared:newManualCleared } };
   openAssignDay = null;
   saveWeekSchedules();
   render();
 }
 
-// 배정 취소: 이 자리는 자동배정이 다시 채우지 않도록 표시해둠 (진짜로 비워두고 싶을 때)
-function unassignDay(weekKey, dayKey){
+function unassignDay(weekKey, dayKey, runKey){
   const entry = getWeekEntry(weekKey);
-  const existing = entry.days[dayKey];
-  if(!existing || existing.status !== 'pending') return;
-  const newDays = { ...entry.days };
-  delete newDays[dayKey];
-  const newManualCleared = Array.from(new Set([...(entry.manualCleared || []), dayKey]));
-  weekSchedules = { ...weekSchedules, [weekKey]: { days: newDays, manualCleared: newManualCleared } };
+  const slots = getRunSlots(entry.days[dayKey]);
+  if(!slots[runKey] || slots[runKey].status !== 'pending') return;
+  slots[runKey] = null;
+  const newDays = { ...entry.days, [dayKey]: slots };
+  const newManualCleared = Array.from(new Set([...(entry.manualCleared || []), `${dayKey}:${runKey}`]));
+  weekSchedules = { ...weekSchedules, [weekKey]: { ...entry, days:newDays, manualCleared:newManualCleared } };
   openAssignDay = null;
   saveWeekSchedules();
   render();
 }
 
-// 명단 순서대로 빈 요일을 자동으로 채움 (수동으로 비워둔 자리는 건드리지 않음)
+function refillNextWeek(){
+  if(!confirm('다음주 스케줄을 새 자동 순번 규칙으로 다시 만들까요? 다음주에 직접 변경한 배정은 사라져요.')) return;
+  const nextWeekKey = weekKeyForOffset(1);
+  delete weekSchedules[nextWeekKey];
+  weekSchedules = { ...weekSchedules };
+  autoFillWeek(nextWeekKey, new Set());
+  saveWeekSchedules();
+  render();
+}
+
+// 평일 연맹원과 주말 알포 모두 1차·2차를 연속 배정한다. 한 주 안에서는 각 명단 내 중복되지 않는다.
 function autoFillWeek(weekKey, alreadyUsedIds){
   const entry = getWeekEntry(weekKey);
-  const days = entry.days || {};
-  const manualCleared = entry.manualCleared || [];
-  const usedIds = new Set(alreadyUsedIds);
-  Object.values(days).forEach(d => { if(d) usedIds.add(d.id); });
-  const newDays = { ...days };
-  let changed = false;
-  DAY_DEFS.forEach(def => {
-    if(newDays[def.key]) return; // 이미 배정됨
-    if(manualCleared.includes(def.key)) return; // 관리자가 일부러 비워둔 자리는 자동으로 안 채움
-    const pool = def.pool === 'officer' ? officerList : waitingList;
-    const candidate = pool.find(id => !usedIds.has(id));
-    if(candidate){
-      newDays[def.key] = { id: candidate, status: 'pending', companionId: '' };
-      usedIds.add(candidate);
-      changed = true;
-    }
+  const newDays = {};
+  const available = [...new Set(waitingList)];
+  const weekdayOrder = available.slice(0, 10);
+  const warning = [];
+  if(available.length < 10) warning.push(`평일 10개 슬롯을 채우려면 연맹원 명단이 10명 이상이어야 합니다 (현재 ${available.length}명)`);
+
+  const weekdayDefs = DAY_DEFS.filter(def => def.pool === 'waiting');
+  let slotIndex = 0;
+  weekdayDefs.forEach(def => {
+    const firstId = weekdayOrder[slotIndex++];
+    const secondId = weekdayOrder[slotIndex++];
+    newDays[def.key] = {
+      first: firstId && available.includes(firstId) ? {id:firstId,status:'pending',companionId:''} : null,
+      second: secondId && available.includes(secondId) ? {id:secondId,status:'pending',companionId:''} : null
+    };
   });
-  if(changed){
-    weekSchedules = { ...weekSchedules, [weekKey]: { ...entry, days: newDays } };
-  }
-  return usedIds; // 다음 주 자동배정에서 중복 방지용으로 재사용 가능
+
+  // 주말 알포도 토 1차 → 토 2차 → 일 1차 → 일 2차 순서로 연속 배정한다.
+  const officerQueue = [...new Set(officerList)];
+  let officerIndex = 0;
+  DAY_DEFS.filter(def => def.pool === 'officer').forEach(def => {
+    const firstId = officerQueue[officerIndex++];
+    const secondId = officerQueue[officerIndex++];
+    newDays[def.key] = {
+      first: firstId ? {id:firstId,status:'pending',companionId:''} : null,
+      second: secondId ? {id:secondId,status:'pending',companionId:''} : null
+    };
+  });
+
+  weekSchedules = {
+    ...weekSchedules,
+    [weekKey]: { ...entry, days:newDays, manualCleared:[], rotationVersion:5, rotationWarning:warning }
+  };
 }
 
-function advance(weekKey, dayKey, companionId, noShow){
+function advance(weekKey, dayKey, runKey, companionId, noShow){
   const entry = getWeekEntry(weekKey);
-  const days = entry.days;
-  const info = days[dayKey];
-  if(!info || !info.id) return;
+  const slots = getRunSlots(entry.days[dayKey]);
+  const info = slots[runKey];
+  if(!info || !info.id || info.status !== 'pending') return;
+  if(runKey === 'second' && (!slots.first || (slots.first.status !== 'done' && slots.first.status !== 'noshow'))){
+    alert('2차는 1차 완료 후 진행할 수 있어요.');
+    return;
+  }
   const personId = info.id;
   const dayIdx = DAY_DEFS.findIndex(d => d.key === dayKey);
   const def = DAY_DEFS[dayIdx];
   const offsetWeeks = weekKey === weekKeyForOffset(1) ? 1 : 0;
   const dateStr = fmtDate(dateForOffsetDayIndex(offsetWeeks, dayIdx));
 
-  // 큐에서 빼서 맨 뒤에 다시 넣음 -> 순서가 다시 돌아옴
-  if(def.pool === 'officer'){
-    officerList = officerList.filter(id => id !== personId);
-    officerList.push(personId);
-  } else {
-    waitingList = waitingList.filter(id => id !== personId);
-    waitingList.push(personId);
+  // 1차 완료 즉시 맨 뒤로 이동하므로, 미리 배정된 2차 담당자가 다음 순번으로 이어진다.
+  const queue = def.pool === 'officer' ? officerList : waitingList;
+  const nextQueue = queue.filter(id => id !== personId);
+  nextQueue.push(personId);
+  if(def.pool === 'officer') officerList = nextQueue; else waitingList = nextQueue;
+  // 2회 운행 구조가 적용된 날짜에서만 1차 완료 후 2차 담당자를 확정한다.
+  // 기존 단일 운행 데이터(이번 주)는 그대로 유지한다.
+  const dayHasDualRun = !!(entry.days[dayKey] && (Object.prototype.hasOwnProperty.call(entry.days[dayKey], 'first') || Object.prototype.hasOwnProperty.call(entry.days[dayKey], 'second')));
+  if(dayHasDualRun && runKey === 'first' && nextQueue.length && def.pool !== 'officer' && entry.rotationVersion !== 5){
+    const second = slots.second;
+    if(!second || (second.status !== 'done' && second.status !== 'noshow')){
+      slots.second = { id:nextQueue[0], status:'pending', companionId:'' };
+    }
   }
 
-  completedMembers.unshift({
-    id: personId,
-    date: dateStr,
-    day: def.label,
-    pool: def.pool === 'officer' ? '알포' : '연맹원',
-    companionId: (companionId || '').trim(),
-    noShow: !!noShow
-  });
-
-  history.unshift({
-    date: dateStr,
-    captainId: personId,
-    companionId: (companionId || '').trim(),
-    noShow: !!noShow
-  });
+  const runLabel = runKey === 'first' ? '1차' : '2차';
+  const companion = (companionId || '').trim();
+  completedMembers.unshift({ id:personId, date:dateStr, day:def.label, run:runLabel, pool:def.pool === 'officer' ? '알포' : '연맹원', companionId:companion, noShow:!!noShow });
+  history.unshift({ date:dateStr, captainId:personId, run:runLabel, companionId:companion, noShow:!!noShow });
 
   if(noShow){
     violations[personId] = (violations[personId] || 0) + 1;
     saveViolations();
   }
 
-  const newDays = { ...days, [dayKey]: { id: personId, status: noShow ? 'noshow' : 'done', companionId: (companionId || '').trim() } };
-  weekSchedules = { ...weekSchedules, [weekKey]: { ...entry, days: newDays } };
-
-  saveRoster();
-  saveWeekSchedules();
-  saveCompleted();
-  saveHistory();
-  render();
+  slots[runKey] = { ...info, status:noShow ? 'noshow' : 'done', companionId:companion };
+  // 새 자동 순번 주간에서는 다음 미완료 담당자를 실제 대기열 맨 앞으로 맞춘다.
+  // 이 처리는 다음 주 버전 스케줄에만 적용되어 이번 주 레거시 순번은 건드리지 않는다.
+  if(entry.rotationVersion === 4 || entry.rotationVersion === 5){
+    let nextPersonId = null;
+    for(const nextDef of DAY_DEFS.filter(d => d.pool === def.pool)){
+      const nextSlots = nextDef.key === dayKey ? slots : getRunSlots(entry.days[nextDef.key]);
+      for(const nextRun of ['first','second']){
+        const candidate = nextSlots[nextRun];
+        if(candidate && candidate.id && candidate.status === 'pending'){
+          nextPersonId = candidate.id;
+          break;
+        }
+      }
+      if(nextPersonId) break;
+    }
+    const activeQueue = def.pool === 'officer' ? officerList : waitingList;
+    if(nextPersonId && activeQueue.includes(nextPersonId)){
+      const reordered = activeQueue.filter(id => id !== nextPersonId);
+      reordered.unshift(nextPersonId);
+      if(def.pool === 'officer') officerList = reordered; else waitingList = reordered;
+    }
+  }
+  const newDays = { ...entry.days, [dayKey]: slots };
+  weekSchedules = { ...weekSchedules, [weekKey]: { ...entry, days:newDays } };
+  saveRoster(); saveWeekSchedules(); saveCompleted(); saveHistory(); render();
 }
 
 function shuffledCopy(arr){
@@ -1297,6 +1364,12 @@ function monthLabel(key){
 
 function render(){
   const app = document.getElementById('app');
+  // Firebase 실시간 갱신으로 화면을 다시 그릴 때 입력 중인 값과 포커스를 보존
+  const activeInput = app.contains(document.activeElement) ? document.activeElement : null;
+  const activeInputId = activeInput?.id || '';
+  const activeInputValue = activeInput && 'value' in activeInput ? activeInput.value : null;
+  const activeSelectionStart = activeInput && typeof activeInput.selectionStart === 'number' ? activeInput.selectionStart : null;
+  const activeSelectionEnd = activeInput && typeof activeInput.selectionEnd === 'number' ? activeInput.selectionEnd : null;
 
   // 당첨자가 새로 갱신됐는지 감지해서 컨페티 연출 트리거
   const currentDrawKey = lottoHistory.length ? JSON.stringify(lottoHistory[0]) : null;
@@ -1319,83 +1392,109 @@ function render(){
 
   const thisWeekKey = weekKeyForOffset(0);
   const nextWeekKey = weekKeyForOffset(1);
-  // 이번주는 수동배정만. 다음주는 이번주 배정자를 제외한 다음 순번으로 자동으로 미리 채워둠.
-  // (명단/스케줄 둘 다 로드된 후에만 실행 - 그 전에 하면 기존 데이터를 덮어쓰는 버그가 생김)
+  // 기존 고정 배정 버전을 다음 주에 한해 순수 대기열 방식으로 교체한다.
+  if(rosterLoaded && scheduleLoaded && (!weekSchedules[nextWeekKey] || weekSchedules[nextWeekKey].rotationVersion !== 5)){
+    autoFillWeek(nextWeekKey, new Set());
+    saveWeekSchedules();
+  }
+  // 기존 주말 중복 배정 복구: 완료 기록과 수동 공란은 유지한다.
   if(rosterLoaded && scheduleLoaded){
-    const scheduleBefore = weekSchedules;
-    const thisWeekUsed = new Set(
-      Object.values(getDaysForWeek(thisWeekKey)).filter(Boolean).map(d => d.id)
-    );
-    autoFillWeek(nextWeekKey, thisWeekUsed);
-    if(weekSchedules !== scheduleBefore){
-      saveWeekSchedules();
+    let changed = false;
+    for(const key of [thisWeekKey,nextWeekKey]){
+      const entry = weekSchedules[key];
+      if(!entry || ![4,5].includes(entry.rotationVersion)) continue;
+      const days = {...entry.days};
+      const defs = DAY_DEFS.filter(d => d.pool === 'officer');
+      const used = new Set();
+      const duplicates = [];
+      for(const d of defs){
+        days[d.key] = getRunSlots(days[d.key]);
+        for(const r of ['first','second']){
+          const slot = days[d.key][r];
+          if(slot?.id && slot.status !== 'pending') used.add(slot.id);
+        }
+      }
+      for(const d of defs) for(const r of ['first','second']){
+        const slot = days[d.key][r];
+        if(!slot?.id || slot.status !== 'pending') continue;
+        if(used.has(slot.id)) duplicates.push([d.key,r]);
+        else used.add(slot.id);
+      }
+      for(const [d,r] of duplicates){
+        const id = officerList.find(id => !used.has(id));
+        days[d][r] = id ? {id,status:'pending',companionId:''} : null;
+        if(id) used.add(id);
+        changed = true;
+      }
+      if(duplicates.length) weekSchedules = {...weekSchedules,[key]:{...entry,days}};
     }
+    if(changed) saveWeekSchedules();
   }
   const thisWeekDays = getDaysForWeek(thisWeekKey);
   const todayIdx = todayDayIndex();
   const todayDef = DAY_DEFS[todayIdx];
-  const todayInfo = thisWeekDays[todayDef.key];
+  const todaySlots = getRunSlots(thisWeekDays[todayDef.key]);
 
   function buildScheduleRowsHtml(weekKey, offsetWeeks){
     const days = getDaysForWeek(weekKey);
-    const usedIdsThisWeek = new Set(Object.values(days).filter(Boolean).map(d => d.id));
+    const weekUsesDualRun = Object.values(days).some(d => d && (Object.prototype.hasOwnProperty.call(d, 'first') || Object.prototype.hasOwnProperty.call(d, 'second')));
     return DAY_DEFS.map((def, idx) => {
-      const info = days[def.key];
+      const dayInfo = days[def.key];
+      const slots = getRunSlots(dayInfo);
       const dateLabel = fmtDate(dateForOffsetDayIndex(offsetWeeks, idx)).slice(5);
       const poolLabel = def.pool === 'officer' ? '알포' : '연맹원';
       const isToday = offsetWeeks === 0 && idx === todayIdx;
-      const assignKey = `${weekKey}:${def.key}`;
-      let rightHtml;
-      let assignPanelHtml = '';
-      const isAssignOpen = openAssignDay === assignKey;
-
-      if(info && info.id){
-        const isDone = info.status === 'done' || info.status === 'noshow';
-        rightHtml = `
-          <span class="sched-name">${escapeHtml(info.id)}</span>
-          ${info.status === 'noshow' ? `<span class="warn-badge">⚠️ 노쇼</span>` : (isDone ? `<span class="sched-done-badge">✓ 완료</span>` : '')}
-          ${info.companionId ? `<span style="color:var(--muted); font-size:12px;"> → ${escapeHtml(info.companionId)}</span>` : ''}
-          ${violations[info.id] ? `<span class="warn-badge">⚠️${violations[info.id]}</span>` : ''}
-          ${isUnlocked && !isDone ? `
-            <div class="sched-actions">
-              <input type="text" class="companion-mini" id="companion-${weekKey}-${def.key}" placeholder="동행 아이디(선택)" />
-              <button class="btn-signal sched-btn" data-week="${weekKey}" data-day="${def.key}" data-action="done">완료</button>
-              <button class="btn-ghost sched-btn" data-week="${weekKey}" data-day="${def.key}" data-action="noshow" style="color:#A02C1F; border-color:#A02C1F;">노쇼</button>
-              <button class="btn-ghost sched-btn" data-week="${weekKey}" data-day="${def.key}" data-action="unassign">배정 취소</button>
-            </div>
-          ` : ''}
-        `;
-      } else {
-        rightHtml = isUnlocked
-          ? `<button class="btn-ghost sched-btn" data-week="${weekKey}" data-day="${def.key}" data-action="toggle">배정하기</button>`
-          : `<span class="empty-inline">미정</span>`;
+      let runHtml = '';
+      ['first','second'].forEach((runKey, runIdx) => {
+        if(!weekUsesDualRun && runKey === 'second') return;
+        const info = slots[runKey];
+        const runLabel = runIdx === 0 ? '1차' : '2차';
+        const assignKey = `${weekKey}:${def.key}:${runKey}`;
+        const isAssignOpen = openAssignDay === assignKey;
+        let content = '';
+        if(info && info.id){
+          const isDone = info.status === 'done' || info.status === 'noshow';
+          content = `<span class="sched-name">${escapeHtml(info.id)}</span>
+            ${info.status === 'noshow' ? `<span class="warn-badge">⚠️ 노쇼</span>` : (isDone ? `<span class="sched-done-badge">✓ 완료</span>` : '')}
+            ${info.companionId ? `<span style="color:var(--muted); font-size:12px;"> → ${escapeHtml(info.companionId)}</span>` : ''}
+            ${violations[info.id] ? `<span class="warn-badge">⚠️${violations[info.id]}</span>` : ''}`;
+          if(isUnlocked && !isDone){
+            content += `<div class="sched-actions">
+              <input type="text" class="companion-mini" id="companion-${weekKey}-${def.key}-${runKey}" placeholder="동행 아이디(선택)" />
+              <button class="btn-signal sched-btn" data-week="${weekKey}" data-day="${def.key}" data-run="${runKey}" data-action="done">${runLabel} 완료</button>
+              <button class="btn-ghost sched-btn" data-week="${weekKey}" data-day="${def.key}" data-run="${runKey}" data-action="noshow" style="color:#A02C1F; border-color:#A02C1F;">노쇼</button>
+              <button class="btn-ghost sched-btn" data-week="${weekKey}" data-day="${def.key}" data-run="${runKey}" data-action="toggle">변경</button>
+              <button class="btn-ghost sched-btn" data-week="${weekKey}" data-day="${def.key}" data-run="${runKey}" data-action="unassign">배정 취소</button>
+            </div>`;
+          }
+        } else {
+          content = isUnlocked
+            ? `<button class="btn-ghost sched-btn" data-week="${weekKey}" data-day="${def.key}" data-run="${runKey}" data-action="toggle">${runLabel} 배정하기</button>`
+            : `<span class="empty-inline">미정</span>`;
+        }
+        let assignPanel = '';
         if(isUnlocked && isAssignOpen){
           const pool = def.pool === 'officer' ? officerList : waitingList;
-          const candidates = pool.filter(id => !usedIdsThisWeek.has(id));
-          assignPanelHtml = `
-            <div class="move-panel">
-              <p class="footnote" style="margin:0 0 6px; text-align:left;">${def.label}요일 담당(${poolLabel})을 선택해주세요</p>
-              <select class="assign-select" data-week="${weekKey}" data-day="${def.key}">
-                <option value="">-- ${poolLabel} 중에서 선택 --</option>
-                ${candidates.map(id => `<option value="${escapeHtml(id)}">${escapeHtml(id)}</option>`).join('')}
-              </select>
-              ${candidates.length === 0 ? `<p class="footnote" style="margin:6px 0 0; text-align:left;">지금 배정 안 된 ${poolLabel}가 없어요.</p>` : ''}
-            </div>
-          `;
+          const other = slots[runKey === 'first' ? 'second' : 'first'];
+          assignPanel = `<div class="move-panel">
+            <p class="footnote" style="margin:0 0 6px; text-align:left;">${def.label}요일 ${runLabel} 담당 선택 (${poolLabel})</p>
+            <select class="assign-select" data-week="${weekKey}" data-day="${def.key}" data-run="${runKey}">
+              <option value="">-- ${poolLabel} 중에서 선택 --</option>
+              ${pool.filter(id => !other || id !== other.id).map(id => `<option value="${escapeHtml(id)}">${escapeHtml(id)}</option>`).join('')}
+            </select>
+            ${pool.length === 0 ? `<p class="footnote" style="margin:6px 0 0; text-align:left;">${poolLabel} 명단이 비어있어요.</p>` : ''}
+          </div>`;
         }
-      }
-
-      return `
-        <div class="sched-row ${isToday ? 'today' : ''}">
-          <div class="sched-day">
-            <span class="sched-day-label">${def.label}${isToday ? ' <span class="today-tag">오늘</span>' : ''}</span>
-            <span class="sched-day-date">${dateLabel}</span>
-            <span class="sched-pool-tag ${def.pool}">${poolLabel}</span>
-          </div>
-          <div class="sched-right">${rightHtml}</div>
+        runHtml += `<div style="display:flex; flex-direction:column; gap:4px; padding:7px 0; border-bottom:${runIdx===0?'1px solid var(--border)':'none'}; width:100%;"><div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;"><span style="font-size:11px; color:var(--muted); min-width:24px;">${runLabel}</span>${content}</div>${assignPanel}</div>`;
+      });
+      return `<div class="sched-row ${isToday ? 'today' : ''}">
+        <div class="sched-day">
+          <span class="sched-day-label">${def.label}${isToday ? ' <span class="today-tag">오늘</span>' : ''}</span>
+          <span class="sched-day-date">${dateLabel}</span>
+          <span class="sched-pool-tag ${def.pool}">${poolLabel}</span>
         </div>
-        ${assignPanelHtml}
-      `;
+        <div class="sched-right" style="display:block;">${runHtml}</div>
+      </div>`;
     }).join('');
   }
 
@@ -1403,7 +1502,8 @@ function render(){
   const nextWeekRowsHtml = buildScheduleRowsHtml(nextWeekKey, 1);
   const thisWeekMonday = dateForOffsetDayIndex(0, 0);
   const nextWeekMonday = dateForOffsetDayIndex(1, 0);
-  const usedIdsThisWeek = new Set(Object.values(thisWeekDays).filter(Boolean).map(d => d.id));
+  const usedIdsThisWeek = new Set();
+  Object.values(thisWeekDays).forEach(dayInfo => { const slots = getRunSlots(dayInfo); ['first','second'].forEach(k => { if(slots[k]?.id) usedIdsThisWeek.add(slots[k].id); }); });
 
   function buildQueueRows(list, listName){
     return list.map((id, i) => {
@@ -1451,7 +1551,7 @@ function render(){
         <span class="h-date">${escapeHtml(c.date.slice(5))}(${escapeHtml(c.day)})</span>
         <div style="flex:1; padding:0 10px;">
           <span class="h-main">${escapeHtml(c.id)}</span>
-          <span style="color:var(--muted); font-size:11px;"> · ${escapeHtml(c.pool)}</span>
+          <span style="color:var(--muted); font-size:11px;"> · ${escapeHtml(c.pool)} · ${escapeHtml(c.run || '1차')}</span>
           ${c.noShow
             ? `<span class="warn-badge">⚠️ 노쇼</span>`
             : (c.companionId ? `<span style="color:var(--muted)"> → ${escapeHtml(c.companionId)}</span>` : '')}
@@ -1471,6 +1571,7 @@ function render(){
           <span class="h-date">${escapeHtml(h.date)}</span>
           <div style="flex:1; padding:0 10px;">
             <span class="h-main">${escapeHtml(h.captainId)}</span>
+            <span style="color:var(--muted); font-size:11px;"> · ${escapeHtml(h.run || '1차')}</span>
             ${h.noShow
               ? `<span class="warn-badge">⚠️ 노쇼</span>`
               : (h.companionId ? `<span style="color:var(--muted)"> → ${escapeHtml(h.companionId)}</span>` : '')}
@@ -1527,25 +1628,21 @@ function render(){
 
     <div class="today-card">
       <p class="label">오늘 (${todayDef.label}) 담당</p>
-      <p class="captain-id"><span class="train-glyph">🚂</span>${todayInfo && todayInfo.id ? escapeHtml(todayInfo.id) : '미정'}${todayInfo && todayInfo.id && violations[todayInfo.id] ? `<span class="warn-badge" style="color:#FFB199;">⚠️${violations[todayInfo.id]}</span>` : ''}</p>
+      <p class="captain-id" style="font-size:21px;"><span class="train-glyph">🚂</span>1차: ${todaySlots.first?.id ? escapeHtml(todaySlots.first.id) : '미정'}</p>
+      <p class="captain-id" style="font-size:21px; margin-top:6px;"><span class="train-glyph">🚂</span>2차: ${todaySlots.second?.id ? escapeHtml(todaySlots.second.id) : '미정'}</p>
       <p class="date">${fmtDate(dateForOffsetDayIndex(0, todayIdx))}</p>
     </div>
 
     <section class="card">
-      <h2>📅 이번주 스케줄 (${fmtDate(thisWeekMonday).slice(5)} ~ ${fmtDate(dateForOffsetDayIndex(0,6)).slice(5)})</h2>
-      <p class="footnote" style="margin:-8px 0 12px; text-align:left;"></p>
-      ${thisWeekRowsHtml}
-    </section>
-
-    <section class="card">
       <h2>🔭 다음주 스케줄 (${fmtDate(nextWeekMonday).slice(5)} ~ ${fmtDate(dateForOffsetDayIndex(1,6)).slice(5)})</h2>
-      <p class="footnote" style="margin:-8px 0 12px; text-align:left;"></p>
+      ${(getWeekEntry(nextWeekKey).rotationWarning || []).length ? `<p class="footnote" style="color:#A02C1F; text-align:left;">자동 배정 확인 필요: ${getWeekEntry(nextWeekKey).rotationWarning.map(escapeHtml).join(' · ')}</p>` : ''}
       ${nextWeekRowsHtml}
+      ${isUnlocked ? `<button class="btn-ghost" id="refillNextWeekBtn" style="width:100%; margin-top:14px;">🔄 다음주 자동 순번 다시 만들기</button>` : ''}
     </section>
 
     <section class="card">
       <h2>연맹원 명단 (${waitingList.length}명)</h2>
-      <p class="footnote" style="margin:-8px 0 12px; text-align:left;"></p>
+      <p class="footnote" style="margin:-8px 0 12px; text-align:left;">① 숫자는 순서 참고용이에요. 이름을 누르면 순서를 옮길 수 있고, 주황색은 이번주 배정된 사람이에요.</p>
       ${waitingList.length ? `<div class="queue-list">${waitingPillsHtml}</div>` : '<div class="empty">아직 등록된 연맹원이 없습니다</div>'}
       ${isUnlocked ? `
         <div class="add-row">
@@ -1557,7 +1654,7 @@ function render(){
 
     <section class="card">
       <h2>알포 명단 (${officerList.length}명)</h2>
-      <p class="footnote" style="margin:-8px 0 12px; text-align:left;"></p>
+      <p class="footnote" style="margin:-8px 0 12px; text-align:left;">① 숫자는 순서 참고용이에요. 이름을 누르면 순서를 옮길 수 있고, 주황색은 이번주 배정된 사람이에요.</p>
       ${officerList.length ? `<div class="queue-list">${officerPillsHtml}</div>` : '<div class="empty">아직 등록된 알포가 없습니다</div>'}
       ${isUnlocked ? `
         <div class="add-row">
@@ -1616,6 +1713,18 @@ function render(){
     <p class="footnote">버그 신고 데즈곤</p>
   `;
 
+  // 다시 생성된 동일 입력창에 값/포커스/커서 위치 복원
+  if(activeInputId){
+    const restoredInput = document.getElementById(activeInputId);
+    if(restoredInput){
+      if(activeInputValue !== null && 'value' in restoredInput) restoredInput.value = activeInputValue;
+      restoredInput.focus({ preventScroll: true });
+      if(activeSelectionStart !== null && typeof restoredInput.setSelectionRange === 'function'){
+        try { restoredInput.setSelectionRange(activeSelectionStart, activeSelectionEnd); } catch (_) {}
+      }
+    }
+  }
+
   document.getElementById('unlockBtn')?.addEventListener('click', () => {
     const val = document.getElementById('pinInput')?.value || '';
     if(val === EDIT_PIN){
@@ -1637,6 +1746,7 @@ function render(){
   });
   document.getElementById('resetLottoBtn')?.addEventListener('click', resetLottoHistory);
   document.getElementById('clearHistoryBtn')?.addEventListener('click', clearAllHistory);
+  document.getElementById('refillNextWeekBtn')?.addEventListener('click', refillNextWeek);
   document.getElementById('historyToggle')?.addEventListener('click', () => {
     historyExpanded = !historyExpanded;
     render();
@@ -1676,17 +1786,18 @@ function render(){
     btn.addEventListener('click', (e) => {
       const weekKey = e.currentTarget.getAttribute('data-week');
       const dayKey = e.currentTarget.getAttribute('data-day');
+      const runKey = e.currentTarget.getAttribute('data-run') || 'first';
       const action = e.currentTarget.getAttribute('data-action');
       if(action === 'done' || action === 'noshow'){
-        const companionInput = document.getElementById(`companion-${weekKey}-${dayKey}`);
+        const companionInput = document.getElementById(`companion-${weekKey}-${dayKey}-${runKey}`);
         const companionVal = companionInput ? companionInput.value : '';
-        advance(weekKey, dayKey, companionVal, action === 'noshow');
+        advance(weekKey, dayKey, runKey, companionVal, action === 'noshow');
       } else if(action === 'toggle'){
-        const key = `${weekKey}:${dayKey}`;
+        const key = `${weekKey}:${dayKey}:${runKey}`;
         openAssignDay = (openAssignDay === key) ? null : key;
         render();
       } else if(action === 'unassign'){
-        unassignDay(weekKey, dayKey);
+        unassignDay(weekKey, dayKey, runKey);
       }
     });
   });
@@ -1694,9 +1805,10 @@ function render(){
     sel.addEventListener('change', (e) => {
       const weekKey = e.currentTarget.getAttribute('data-week');
       const dayKey = e.currentTarget.getAttribute('data-day');
+      const runKey = e.currentTarget.getAttribute('data-run') || 'first';
       const newId = e.currentTarget.value;
       if(!newId) return;
-      assignDay(weekKey, dayKey, newId);
+      assignDay(weekKey, dayKey, runKey, newId);
     });
   });
   app.querySelectorAll('.pill-remove').forEach(btn => {
