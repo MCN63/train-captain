@@ -1060,8 +1060,8 @@ function ensureRotation(nextWeekKey){
   let previous = null, changed = false;
   while(key <= nextWeekKey){
     if(!weekSchedules[key]){ autoFillWeek(key,previous); changed = true; }
-    else if(key === '2026-12-21' && previous && !weekSchedules[key].rotationRepair20261221 && !(weekSchedules[key].manualCleared || []).length && Object.values(weekSchedules[key].days || {}).every(d => Object.values(getRunSlots(d)).every(r => !r || r.status === 'pending'))){
-      autoFillWeek(key,previous); weekSchedules[key].rotationRepair20261221 = true; changed = true;
+    else if(key === '2026-12-21' && previous && !weekSchedules[key].rotationRepairV2 && !(weekSchedules[key].manualCleared || []).length && Object.values(weekSchedules[key].days || {}).every(d => Object.values(getRunSlots(d)).every(r => !r || r.status === 'pending'))){
+      autoFillWeek(key,previous); weekSchedules[key].rotationRepairV2 = true; changed = true;
     }
     previous = weekSchedules[key];
     key = shiftWeekKey(key,1);
@@ -1136,7 +1136,7 @@ function render(){
     if(ensureRotation(nextWeekKey)){
       for(const key of Object.keys(weekSchedules).filter(k=>weekSchedules[k] !== existing[k])){
         const generated = weekSchedules[key];
-        db.ref('weekSchedules/'+key).transaction(current=>{ if(!current) return generated; if(key === "2026-12-21" && generated.rotationRepair20261221 && !current.rotationRepair20261221 && JSON.stringify(current) === JSON.stringify(existing[key])) return generated; return; }).catch(e=>{lastError='자동 배정 저장 실패: '+e.message; render();});
+        db.ref('weekSchedules/'+key).transaction(current=>{ if(!current) return generated; if(key === "2026-12-21" && generated.rotationRepairV2 && !current.rotationRepairV2 && JSON.stringify(current) === JSON.stringify(existing[key])) return generated; return; }).catch(e=>{lastError='자동 배정 저장 실패: '+e.message; render();});
       }
     }
   }
@@ -1557,4 +1557,3 @@ setInterval(render,60000);
 </script>
 </body>
 </html>
-
