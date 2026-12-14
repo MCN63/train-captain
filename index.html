@@ -624,114 +624,6 @@
     text-align:center;
     padding:10px 0;
   }
-  .lotto-card{
-    background:linear-gradient(135deg, #1B1B1F 0%, #34292B 100%);
-    color:#fff;
-    border-radius:16px;
-    padding:20px;
-    margin-bottom:16px;
-    position:relative;
-    overflow:hidden;
-  }
-  .lotto-card h2{
-    color:#fff;
-    display:flex;
-    align-items:center;
-    gap:6px;
-  }
-  .lotto-controls{
-    display:flex;
-    gap:8px;
-    margin-bottom:14px;
-  }
-  .lotto-controls input{
-    width:70px;
-    background:rgba(255,255,255,0.08);
-    border:1px solid rgba(255,255,255,0.2);
-    border-radius:10px;
-    padding:10px 12px;
-    color:#fff;
-    font-family:'IBM Plex Mono',monospace;
-    font-size:14px;
-    text-align:center;
-  }
-  .spin-display{
-    text-align:center;
-    padding:18px 0 22px;
-  }
-  .spin-name{
-    font-family:'Space Grotesk',sans-serif;
-    font-size:28px;
-    font-weight:700;
-    color:var(--gold);
-    margin:0;
-    animation:spin-pulse 0.35s ease-in-out infinite alternate;
-  }
-  @keyframes spin-pulse{
-    from{ transform:scale(1); opacity:0.75; }
-    to{ transform:scale(1.08); opacity:1; }
-  }
-  .winner-pills{
-    display:flex;
-    flex-wrap:wrap;
-    gap:8px;
-    margin:6px 0 14px;
-  }
-  .winner-pill{
-    background:var(--gold);
-    color:#fff;
-    font-family:'Space Grotesk',sans-serif;
-    font-weight:700;
-    font-size:15px;
-    padding:8px 14px;
-    border-radius:10px;
-  }
-  .winner-pill.pop{
-    animation:pop-in 0.4s cubic-bezier(0.34, 1.56, 0.64, 1);
-  }
-  @keyframes pop-in{
-    0%{ transform:scale(0.3); opacity:0; }
-    70%{ transform:scale(1.15); opacity:1; }
-    100%{ transform:scale(1); }
-  }
-  .confetti-layer{
-    position:absolute;
-    inset:0;
-    overflow:hidden;
-    pointer-events:none;
-    z-index:5;
-  }
-  .confetti-piece{
-    position:absolute;
-    top:-10%;
-    font-size:18px;
-    animation-name:confetti-fall;
-    animation-timing-function:ease-in;
-    animation-fill-mode:forwards;
-  }
-  @keyframes confetti-fall{
-    to{ transform:translateY(340px) rotate(360deg); opacity:0; }
-  }
-  .lotto-history-item{
-    padding:6px 0;
-    border-bottom:1px solid rgba(255,255,255,0.12);
-    font-size:12px;
-    display:flex;
-    justify-content:space-between;
-    gap:10px;
-  }
-  .lotto-history-item:last-child{border-bottom:none;}
-  .lotto-history-item .l-date{
-    font-family:'IBM Plex Mono',monospace;
-    color:rgba(255,255,255,0.5);
-    flex-shrink:0;
-  }
-  .lotto-history-item .l-winners{
-    text-align:right;
-  }
-  .lotto-card .toggle-row .count-badge{
-    color:rgba(255,255,255,0.55);
-  }
 </style>
 </head>
 <body>
@@ -769,20 +661,12 @@ let officerList = [];   // 알포 명단
 let weekSchedules = {}; // 주별 배정 { 'YYYY.MM.DD'(그 주 월요일): { days: {...} } }
 let completedMembers = []; // 완료 기록 [{id,date,day,pool,companionId,noShow}]
 let history = [];      // [{date, captainId, companionId}]
-let lottoHistory = []; // [{date, winners:[...]}]
 let violations = {};   // { memberId: count }
-let lottoDrawState = null; // Firebase에 실시간으로 공유되는 추첨 진행 상태
-let isSpinning = false;
-let spinInterval = null;
-let spinDisplayName = '';
-let lastSeenDrawKey = null; // 당첨 결과가 갱신됐는지 감지용
-let confettiBurstNonce = 0;
 let lastError = null;
 let historyExpanded = true;
 let openAssignDay = null; // 'weekKey:dayKey' - 배정 드롭다운이 펼쳐진 대상
 let openMoveTarget = null; // 'waiting:아이디' 또는 'officer:아이디' - 이동 옵션이 펼쳐진 대상
 let openEditTarget = null; // 'waiting:아이디' 또는 'officer:아이디' - 이름 수정 입력창이 펼쳐진 대상
-let lottoExpanded = false;
 let visitCount = 0;
 let rosterLoaded = false;   // Firebase에서 명단을 한 번이라도 받았는지
 let scheduleLoaded = false; // Firebase에서 스케줄을 한 번이라도 받았는지 (받기 전에 자동배정하면 기존 데이터를 덮어씀!)
@@ -821,10 +705,6 @@ function todayDayIndex(){
   const jsDay = new Date().getDay(); // 0=Sun..6=Sat
   return jsDay === 0 ? 6 : jsDay - 1;
 }
-function monthStr(){
-  const d = new Date();
-  return d.getFullYear() + '.' + String(d.getMonth()+1).padStart(2,'0');
-}
 
 function loadAll(){
   db.ref('rosterState').on('value', snap => {
@@ -859,27 +739,11 @@ function loadAll(){
     lastError = '불러오기 실패(기록): ' + err.message;
     render();
   });
-  db.ref('lottoHistory').on('value', snap => {
-    lottoHistory = snap.val() || [];
-    render();
-  }, err => {
-    lastError = '불러오기 실패(로또): ' + err.message;
-    render();
-  });
   db.ref('violations').on('value', snap => {
     violations = snap.val() || {};
     render();
   }, err => {
     lastError = '불러오기 실패(경고): ' + err.message;
-    render();
-  });
-  db.ref('lottoDraw').on('value', snap => {
-    lottoDrawState = snap.val() || null;
-    if(lottoDrawState && lottoDrawState.drawing){
-      startSpinAnimation();
-    } else {
-      stopSpinAnimation();
-    }
     render();
   });
   db.ref('visitCount').on('value', snap => {
@@ -893,23 +757,6 @@ function recordVisit(){
   db.ref('visitCount').transaction(current => (current || 0) + 1);
 }
 
-function startSpinAnimation(){
-  if(isSpinning) return;
-  isSpinning = true;
-  const pool = waitingList.concat(officerList);
-  spinInterval = setInterval(() => {
-    if(pool.length > 0){
-      spinDisplayName = pool[Math.floor(Math.random() * pool.length)];
-    }
-    render();
-  }, 90);
-}
-
-function stopSpinAnimation(){
-  if(!isSpinning) return;
-  isSpinning = false;
-  if(spinInterval){ clearInterval(spinInterval); spinInterval = null; }
-}
 
 async function saveRoster(){
   try{
@@ -944,15 +791,6 @@ async function saveHistory(){
     await db.ref('historyLog').set(history.slice(0,50));
   }catch(e){
     lastError = '저장 실패(기록): ' + (e && e.message ? e.message : String(e));
-    render();
-  }
-}
-
-async function saveLotto(){
-  try{
-    await db.ref('lottoHistory').set(lottoHistory.slice(0,24));
-  }catch(e){
-    lastError = '저장 실패(로또): ' + (e && e.message ? e.message : String(e));
     render();
   }
 }
@@ -1181,171 +1019,89 @@ function unassignDay(weekKey, dayKey, runKey){
   render();
 }
 
-function refillNextWeek(){
-  if(!confirm('다음주 스케줄을 새 자동 순번 규칙으로 다시 만들까요? 다음주에 직접 변경한 배정은 사라져요.')) return;
-  const nextWeekKey = weekKeyForOffset(1);
-  delete weekSchedules[nextWeekKey];
-  weekSchedules = { ...weekSchedules };
-  autoFillWeek(nextWeekKey, new Set());
-  saveWeekSchedules();
-  render();
+function shiftWeekKey(key, n){
+  const d = new Date(key + 'T12:00:00Z');
+  d.setUTCDate(d.getUTCDate() + n * 7);
+  return d.toISOString().slice(0,10);
 }
-
-// 평일 연맹원과 주말 알포 모두 1차·2차를 연속 배정한다. 한 주 안에서는 각 명단 내 중복되지 않는다.
-function autoFillWeek(weekKey, alreadyUsedIds){
-  const entry = getWeekEntry(weekKey);
-  const newDays = {};
-  const available = [...new Set(waitingList)];
-  const weekdayOrder = available.slice(0, 10);
+function rotationQueue(list, pool, previous){
+  const queue = [...new Set(list)];
+  if(!queue.length || !previous) return queue;
+  const planned = previous.rotationPlan?.[pool] || DAY_DEFS.filter(d => d.pool === pool).flatMap(d => {
+    const slots = getRunSlots(previous.days?.[d.key]);
+    return ['first','second'].map(r => slots[r]?.id).filter(Boolean);
+  });
+  const last = [...planned].reverse().find(id => queue.includes(id));
+  const start = last ? (queue.indexOf(last)+1)%queue.length : 0;
+  return queue.slice(start).concat(queue.slice(0,start));
+}
+function autoFillWeek(weekKey, previous){
+  const waiting = rotationQueue(waitingList,'waiting',previous).slice(0,10);
+  const officer = rotationQueue(officerList,'officer',previous).slice(0,4);
   const warning = [];
-  if(available.length < 10) warning.push(`평일 10개 슬롯을 채우려면 연맹원 명단이 10명 이상이어야 합니다 (현재 ${available.length}명)`);
-
-  const weekdayDefs = DAY_DEFS.filter(def => def.pool === 'waiting');
-  let slotIndex = 0;
-  weekdayDefs.forEach(def => {
-    const firstId = weekdayOrder[slotIndex++];
-    const secondId = weekdayOrder[slotIndex++];
-    newDays[def.key] = {
-      first: firstId && available.includes(firstId) ? {id:firstId,status:'pending',companionId:''} : null,
-      second: secondId && available.includes(secondId) ? {id:secondId,status:'pending',companionId:''} : null
-    };
-  });
-
-  // 주말 알포도 토 1차 → 토 2차 → 일 1차 → 일 2차 순서로 연속 배정한다.
-  const officerQueue = [...new Set(officerList)];
-  let officerIndex = 0;
-  DAY_DEFS.filter(def => def.pool === 'officer').forEach(def => {
-    const firstId = officerQueue[officerIndex++];
-    const secondId = officerQueue[officerIndex++];
-    newDays[def.key] = {
-      first: firstId ? {id:firstId,status:'pending',companionId:''} : null,
-      second: secondId ? {id:secondId,status:'pending',companionId:''} : null
-    };
-  });
-
-  weekSchedules = {
-    ...weekSchedules,
-    [weekKey]: { ...entry, days:newDays, manualCleared:[], rotationVersion:5, rotationWarning:warning }
-  };
-}
-
-function advance(weekKey, dayKey, runKey, companionId, noShow){
-  const entry = getWeekEntry(weekKey);
-  const slots = getRunSlots(entry.days[dayKey]);
-  const info = slots[runKey];
-  if(!info || !info.id || info.status !== 'pending') return;
-  if(runKey === 'second' && (!slots.first || (slots.first.status !== 'done' && slots.first.status !== 'noshow'))){
-    alert('2차는 1차 완료 후 진행할 수 있어요.');
-    return;
-  }
-  const personId = info.id;
-  const dayIdx = DAY_DEFS.findIndex(d => d.key === dayKey);
-  const def = DAY_DEFS[dayIdx];
-  const offsetWeeks = weekKey === weekKeyForOffset(1) ? 1 : 0;
-  const dateStr = fmtDate(dateForOffsetDayIndex(offsetWeeks, dayIdx));
-
-  // 1차 완료 즉시 맨 뒤로 이동하므로, 미리 배정된 2차 담당자가 다음 순번으로 이어진다.
-  const queue = def.pool === 'officer' ? officerList : waitingList;
-  const nextQueue = queue.filter(id => id !== personId);
-  nextQueue.push(personId);
-  if(def.pool === 'officer') officerList = nextQueue; else waitingList = nextQueue;
-  // 2회 운행 구조가 적용된 날짜에서만 1차 완료 후 2차 담당자를 확정한다.
-  // 기존 단일 운행 데이터(이번 주)는 그대로 유지한다.
-  const dayHasDualRun = !!(entry.days[dayKey] && (Object.prototype.hasOwnProperty.call(entry.days[dayKey], 'first') || Object.prototype.hasOwnProperty.call(entry.days[dayKey], 'second')));
-  if(dayHasDualRun && runKey === 'first' && nextQueue.length && def.pool !== 'officer' && entry.rotationVersion !== 5){
-    const second = slots.second;
-    if(!second || (second.status !== 'done' && second.status !== 'noshow')){
-      slots.second = { id:nextQueue[0], status:'pending', companionId:'' };
+  if(waiting.length < 10) warning.push('평일 배정 인원 부족');
+  if(officer.length < 4) warning.push('주말 배정 인원 부족');
+  const days = {}; const indexes = {waiting:0,officer:0};
+  const plan = {waiting,officer};
+  for(const def of DAY_DEFS){
+    days[def.key] = {};
+    for(const run of ['first','second']){
+      const id = plan[def.pool][indexes[def.pool]++];
+      days[def.key][run] = id ? {id,status:'pending',companionId:''} : null;
     }
   }
-
-  const runLabel = runKey === 'first' ? '1차' : '2차';
-  const companion = (companionId || '').trim();
-  completedMembers.unshift({ id:personId, date:dateStr, day:def.label, run:runLabel, pool:def.pool === 'officer' ? '알포' : '연맹원', companionId:companion, noShow:!!noShow });
-  history.unshift({ date:dateStr, captainId:personId, run:runLabel, companionId:companion, noShow:!!noShow });
-
-  if(noShow){
-    violations[personId] = (violations[personId] || 0) + 1;
-    saveViolations();
-  }
-
-  slots[runKey] = { ...info, status:noShow ? 'noshow' : 'done', companionId:companion };
-  // 새 자동 순번 주간에서는 다음 미완료 담당자를 실제 대기열 맨 앞으로 맞춘다.
-  // 이 처리는 다음 주 버전 스케줄에만 적용되어 이번 주 레거시 순번은 건드리지 않는다.
-  if(entry.rotationVersion === 4 || entry.rotationVersion === 5){
-    let nextPersonId = null;
-    for(const nextDef of DAY_DEFS.filter(d => d.pool === def.pool)){
-      const nextSlots = nextDef.key === dayKey ? slots : getRunSlots(entry.days[nextDef.key]);
-      for(const nextRun of ['first','second']){
-        const candidate = nextSlots[nextRun];
-        if(candidate && candidate.id && candidate.status === 'pending'){
-          nextPersonId = candidate.id;
-          break;
-        }
-      }
-      if(nextPersonId) break;
+  weekSchedules = {...weekSchedules,[weekKey]:{days,manualCleared:[],rotationVersion:6,rotationPlan:plan,rotationWarning:warning}};
+}
+function ensureRotation(nextWeekKey){
+  // 기존 5번 버전의 첫 자동 배정은 시작점으로 보존한다.
+  const keys = Object.keys(weekSchedules).filter(k => k <= nextWeekKey && [5,6].includes(weekSchedules[k]?.rotationVersion)).sort();
+  let key = keys[0] || nextWeekKey;
+  let previous = null, changed = false;
+  while(key <= nextWeekKey){
+    if(!weekSchedules[key]){ autoFillWeek(key,previous); changed = true; }
+    else if(key === '2026-12-21' && previous && !weekSchedules[key].rotationRepair20261221 && !(weekSchedules[key].manualCleared || []).length && Object.values(weekSchedules[key].days || {}).every(d => Object.values(getRunSlots(d)).every(r => !r || r.status === 'pending'))){
+      autoFillWeek(key,previous); weekSchedules[key].rotationRepair20261221 = true; changed = true;
     }
-    const activeQueue = def.pool === 'officer' ? officerList : waitingList;
-    if(nextPersonId && activeQueue.includes(nextPersonId)){
-      const reordered = activeQueue.filter(id => id !== nextPersonId);
-      reordered.unshift(nextPersonId);
-      if(def.pool === 'officer') officerList = reordered; else waitingList = reordered;
-    }
+    previous = weekSchedules[key];
+    key = shiftWeekKey(key,1);
   }
-  const newDays = { ...entry.days, [dayKey]: slots };
-  weekSchedules = { ...weekSchedules, [weekKey]: { ...entry, days:newDays } };
-  saveRoster(); saveWeekSchedules(); saveCompleted(); saveHistory(); render();
+  return changed;
+}
+function refillNextWeek(){
+  alert('자동 순환 방식에서는 이미 배정된 주간 순번을 유지합니다.');
+}
+async function advance(weekKey, dayKey, runKey, companionId, noShow){
+  if(!isUnlocked || !noShow) return;
+  const def = DAY_DEFS.find(d => d.key === dayKey);
+  if(!def) return;
+  const date = new Date(weekKey+'T12:00:00Z');
+  date.setUTCDate(date.getUTCDate()+DAY_DEFS.indexOf(def));
+  const dateStr = date.toISOString().slice(0,10).replace(/-/g,'.');
+  if(dateStr > todayStr()){ alert('미래 날짜는 노쇼 처리할 수 없어요.'); return; }
+  const info = getRunSlots(getDaysForWeek(weekKey)[dayKey])[runKey];
+  if(!info?.id || info.status !== 'pending') return;
+  if(!confirm(`${dateStr} ${runKey==='first'?'1차':'2차'} ${info.id} 노쇼를 기록할까요?`)) return;
+  try {
+    await db.ref().transaction(root => {
+      if(!root) return;
+      const entry = root.weekSchedules?.[weekKey];
+      if(!entry) return;
+      const slots = getRunSlots(entry.days?.[dayKey]);
+      const current = slots[runKey];
+      if(!current || current.id !== info.id || current.status !== 'pending') return;
+      const run = runKey==='first'?'1차':'2차';
+      slots[runKey] = {...current,status:'noshow'};
+      entry.days[dayKey] = slots;
+      const record = {id:info.id,date:dateStr,day:def.label,run,pool:def.pool==='officer'?'알포':'연맹원',companionId:'',noShow:true};
+      root.completedLog = [record,...(root.completedLog || [])].slice(0,300);
+      root.historyLog = [{date:dateStr,captainId:info.id,run,companionId:'',noShow:true},...(root.historyLog || [])].slice(0,300);
+      root.violations = root.violations || {};
+      root.violations[info.id] = (root.violations[info.id] || 0)+1;
+      return root;
+    });
+  } catch(e){ alert('노쇼 저장 실패: '+e.message); }
 }
 
-function shuffledCopy(arr){
-  const a = arr.slice();
-  for(let i = a.length - 1; i > 0; i--){
-    const j = Math.floor(Math.random() * (i + 1));
-    [a[i], a[j]] = [a[j], a[i]];
-  }
-  return a;
-}
-
-function startDraw(count){
-  if(isSpinning || (lottoDrawState && lottoDrawState.drawing)){
-    return; // 이미 다른 사람이 추첨 중
-  }
-  const totalPool = waitingList.concat(officerList);
-  if(totalPool.length === 0){
-    alert('참가자가 없어요. 먼저 명단에 아이디를 추가해주세요.');
-    return;
-  }
-  const wonSet = new Set(lottoHistory.flatMap(l => l.winners));
-  const pool = totalPool.filter(id => !wonSet.has(id));
-  if(pool.length === 0){
-    alert('이미 모든 인원이 당첨됐어요. "당첨 기록 초기화"를 누르면 처음부터 다시 뽑을 수 있어요.');
-    return;
-  }
-  db.ref('lottoDraw').set({ drawing: true, count, startedAt: Date.now() });
-  setTimeout(() => finalizeDraw(count), 2600);
-}
-
-function finalizeDraw(count){
-  const totalPool = waitingList.concat(officerList);
-  const wonSet = new Set(lottoHistory.flatMap(l => l.winners));
-  const pool = totalPool.filter(id => !wonSet.has(id));
-  if(pool.length === 0){
-    db.ref('lottoDraw').set({ drawing: false });
-    return;
-  }
-  const n = Math.max(1, Math.min(count, pool.length));
-  const winners = shuffledCopy(pool).slice(0, n);
-  lottoHistory.unshift({ date: monthStr(), winners });
-  saveLotto();
-  db.ref('lottoDraw').set({ drawing: false });
-}
-
-function resetLottoHistory(){
-  if(!confirm('당첨 기록을 전부 초기화할까요? 이전에 당첨된 사람도 다시 대상에 포함돼요.')) return;
-  lottoHistory = [];
-  saveLotto();
-  render();
-}
 
 function groupByMonth(items, dateStr){
   const map = new Map();
@@ -1371,64 +1127,17 @@ function render(){
   const activeSelectionStart = activeInput && typeof activeInput.selectionStart === 'number' ? activeInput.selectionStart : null;
   const activeSelectionEnd = activeInput && typeof activeInput.selectionEnd === 'number' ? activeInput.selectionEnd : null;
 
-  // 당첨자가 새로 갱신됐는지 감지해서 컨페티 연출 트리거
-  const currentDrawKey = lottoHistory.length ? JSON.stringify(lottoHistory[0]) : null;
-  if(lastSeenDrawKey === null){
-    lastSeenDrawKey = currentDrawKey; // 최초 로드시엔 조용히 기준만 잡음
-  } else if(currentDrawKey !== lastSeenDrawKey){
-    lastSeenDrawKey = currentDrawKey;
-    confettiBurstNonce = Date.now() + 1500;
-    setTimeout(render, 1550); // 연출 종료 후 자동으로 지워지도록
-  }
-  const showConfetti = confettiBurstNonce > Date.now();
-  const confettiEmojis = ['🎉','🎊','✨','⭐','🚂'];
-  const confettiPieces = showConfetti ? Array.from({length: 22}).map(() => {
-    const emoji = confettiEmojis[Math.floor(Math.random()*confettiEmojis.length)];
-    const left = Math.random()*100;
-    const delay = (Math.random()*0.3).toFixed(2);
-    const duration = (1.1 + Math.random()*0.6).toFixed(2);
-    return `<span class="confetti-piece" style="left:${left}%; animation-delay:${delay}s; animation-duration:${duration}s;">${emoji}</span>`;
-  }).join('') : '';
 
   const thisWeekKey = weekKeyForOffset(0);
   const nextWeekKey = weekKeyForOffset(1);
-  // 기존 고정 배정 버전을 다음 주에 한해 순수 대기열 방식으로 교체한다.
-  if(rosterLoaded && scheduleLoaded && (!weekSchedules[nextWeekKey] || weekSchedules[nextWeekKey].rotationVersion !== 5)){
-    autoFillWeek(nextWeekKey, new Set());
-    saveWeekSchedules();
-  }
-  // 기존 주말 중복 배정 복구: 완료 기록과 수동 공란은 유지한다.
   if(rosterLoaded && scheduleLoaded){
-    let changed = false;
-    for(const key of [thisWeekKey,nextWeekKey]){
-      const entry = weekSchedules[key];
-      if(!entry || ![4,5].includes(entry.rotationVersion)) continue;
-      const days = {...entry.days};
-      const defs = DAY_DEFS.filter(d => d.pool === 'officer');
-      const used = new Set();
-      const duplicates = [];
-      for(const d of defs){
-        days[d.key] = getRunSlots(days[d.key]);
-        for(const r of ['first','second']){
-          const slot = days[d.key][r];
-          if(slot?.id && slot.status !== 'pending') used.add(slot.id);
-        }
+    const existing = {...weekSchedules};
+    if(ensureRotation(nextWeekKey)){
+      for(const key of Object.keys(weekSchedules).filter(k=>weekSchedules[k] !== existing[k])){
+        const generated = weekSchedules[key];
+        db.ref('weekSchedules/'+key).transaction(current=>{ if(!current) return generated; if(key === "2026-12-21" && generated.rotationRepair20261221 && !current.rotationRepair20261221 && JSON.stringify(current) === JSON.stringify(existing[key])) return generated; return; }).catch(e=>{lastError='자동 배정 저장 실패: '+e.message;});
       }
-      for(const d of defs) for(const r of ['first','second']){
-        const slot = days[d.key][r];
-        if(!slot?.id || slot.status !== 'pending') continue;
-        if(used.has(slot.id)) duplicates.push([d.key,r]);
-        else used.add(slot.id);
-      }
-      for(const [d,r] of duplicates){
-        const id = officerList.find(id => !used.has(id));
-        days[d][r] = id ? {id,status:'pending',companionId:''} : null;
-        if(id) used.add(id);
-        changed = true;
-      }
-      if(duplicates.length) weekSchedules = {...weekSchedules,[key]:{...entry,days}};
     }
-    if(changed) saveWeekSchedules();
   }
   const thisWeekDays = getDaysForWeek(thisWeekKey);
   const todayIdx = todayDayIndex();
@@ -1460,9 +1169,7 @@ function render(){
             ${violations[info.id] ? `<span class="warn-badge">⚠️${violations[info.id]}</span>` : ''}`;
           if(isUnlocked && !isDone){
             content += `<div class="sched-actions">
-              <input type="text" class="companion-mini" id="companion-${weekKey}-${def.key}-${runKey}" placeholder="동행 아이디(선택)" />
-              <button class="btn-signal sched-btn" data-week="${weekKey}" data-day="${def.key}" data-run="${runKey}" data-action="done">${runLabel} 완료</button>
-              <button class="btn-ghost sched-btn" data-week="${weekKey}" data-day="${def.key}" data-run="${runKey}" data-action="noshow" style="color:#A02C1F; border-color:#A02C1F;">노쇼</button>
+              <button class="btn-ghost sched-btn" data-week="${weekKey}" data-day="${def.key}" data-run="${runKey}" data-action="noshow" ${fmtDate(dateForOffsetDayIndex(offsetWeeks,idx)) > todayStr() ? 'disabled' : ''} style="color:#A02C1F; border-color:#A02C1F;">노쇼</button>
               <button class="btn-ghost sched-btn" data-week="${weekKey}" data-day="${def.key}" data-run="${runKey}" data-action="toggle">변경</button>
               <button class="btn-ghost sched-btn" data-week="${weekKey}" data-day="${def.key}" data-run="${runKey}" data-action="unassign">배정 취소</button>
             </div>`;
@@ -1591,23 +1298,13 @@ function render(){
         <span class="h-main">${escapeHtml(id)}</span>
         <div style="flex:1; padding:0 10px; text-align:right;">
           <span class="warn-badge">⚠️ ${c}회</span>
+          <div style="font-size:12px; margin-top:5px;">${completedMembers.filter(x=>x.id===id && x.noShow).map(x=>escapeHtml(x.date+' '+(x.run||'1차'))).join('<br>') || '날짜 기록 없음'}</div>
         </div>
         ${isUnlocked ? `<button class="reset-violation-btn" data-vid="${escapeHtml(id)}" title="경고 초기화">↺</button>` : ''}
       </div>
     `).join('')
     : '<div class="empty">아직 경고받은 사람이 없어요</div>';
 
-  const lottoRest = lottoHistory.slice(1); // 최신 1건은 위에서 이미 강조 표시
-  const lottoHistHtml = lottoRest.length
-    ? lottoRest.map(l => `
-      <div class="lotto-history-item">
-        <span class="l-date">${escapeHtml(l.date)}</span>
-        <span class="l-winners">${l.winners.map(escapeHtml).join(', ')}</span>
-      </div>
-    `).join('')
-    : '<div class="empty" style="color:rgba(255,255,255,0.5)">지난 기록이 없어요</div>';
-
-  const lastWinners = lottoHistory.length ? lottoHistory[0].winners : null;
 
   app.innerHTML = `
     <header>
@@ -1633,12 +1330,14 @@ function render(){
       <p class="date">${fmtDate(dateForOffsetDayIndex(0, todayIdx))}</p>
     </div>
 
+    <section class="card"><h2>이번주 스케줄 (${fmtDate(thisWeekMonday).slice(5)} ~ ${fmtDate(dateForOffsetDayIndex(0,6)).slice(5)})</h2>${thisWeekRowsHtml}</section>
     <section class="card">
       <h2>🔭 다음주 스케줄 (${fmtDate(nextWeekMonday).slice(5)} ~ ${fmtDate(dateForOffsetDayIndex(1,6)).slice(5)})</h2>
       ${(getWeekEntry(nextWeekKey).rotationWarning || []).length ? `<p class="footnote" style="color:#A02C1F; text-align:left;">자동 배정 확인 필요: ${getWeekEntry(nextWeekKey).rotationWarning.map(escapeHtml).join(' · ')}</p>` : ''}
       ${nextWeekRowsHtml}
-      ${isUnlocked ? `<button class="btn-ghost" id="refillNextWeekBtn" style="width:100%; margin-top:14px;">🔄 다음주 자동 순번 다시 만들기</button>` : ''}
+
     </section>
+    ${isUnlocked ? `<section class="card"><h2>지난주 노쇼 관리</h2>${buildScheduleRowsHtml(weekKeyForOffset(-1),-1)}</section>` : ''}
 
     <section class="card">
       <h2>연맹원 명단 (${waitingList.length}명)</h2>
@@ -1683,32 +1382,6 @@ function render(){
       ${isUnlocked && history.length ? `<button class="btn-ghost" id="clearHistoryBtn" style="width:100%; margin-top:14px;">전체 기록 삭제</button>` : ''}
     </section>
 
-    <div class="lotto-card">
-      <h2>🎰 월간 로또 추첨</h2>
-      ${isSpinning ? `
-        <div class="spin-display">
-          <p class="label" style="color:rgba(255,255,255,0.6); margin-bottom:8px;">추첨 중...</p>
-          <p class="spin-name">${escapeHtml(spinDisplayName || '???')}</p>
-        </div>
-      ` : (isUnlocked ? `
-        <div class="lotto-controls">
-          <input id="lottoCount" type="number" min="1" max="${Math.max(waitingList.length + officerList.length,1)}" value="1" />
-          <button class="btn-gold" id="drawBtn" ${(waitingList.length + officerList.length) === 0 ? 'disabled' : ''}>추첨하기</button>
-        </div>
-      ` : `<p class="locked-note" style="color:rgba(255,255,255,0.45);">추첨은 R4만 가능합니다</p>`)}
-      <p class="footnote" style="color:rgba(255,255,255,0.45); margin:8px 0 12px;">한 번 당첨되면 다음 추첨부터 자동으로 제외됩니다.</p>
-      ${lastWinners && !isSpinning ? `
-        <p class="label" style="margin-bottom:6px;">가장 최근 당첨 (${escapeHtml(lottoHistory[0].date)})</p>
-        <div class="winner-pills">${lastWinners.map(w => `<span class="winner-pill pop">${escapeHtml(w)}</span>`).join('')}</div>
-      ` : ''}
-      <div class="toggle-row" id="lottoToggle">
-        <p class="label" style="margin:0;">지난 추첨 기록</p>
-        <span class="count-badge">${lottoRest.length}건 ${lottoExpanded ? '▾' : '▸'}</span>
-      </div>
-      ${lottoExpanded ? lottoHistHtml : ''}
-      ${isUnlocked && lottoHistory.length ? `<button class="btn-ghost" id="resetLottoBtn" style="width:100%; margin-top:14px; border-color:rgba(255,255,255,0.25); color:#fff;">당첨 기록 초기화</button>` : ''}
-      ${showConfetti ? `<div class="confetti-layer">${confettiPieces}</div>` : ''}
-    </div>
 
     <p class="footnote">버그 신고 데즈곤</p>
   `;
@@ -1744,15 +1417,10 @@ function render(){
     isUnlocked = false;
     render();
   });
-  document.getElementById('resetLottoBtn')?.addEventListener('click', resetLottoHistory);
   document.getElementById('clearHistoryBtn')?.addEventListener('click', clearAllHistory);
   document.getElementById('refillNextWeekBtn')?.addEventListener('click', refillNextWeek);
   document.getElementById('historyToggle')?.addEventListener('click', () => {
     historyExpanded = !historyExpanded;
-    render();
-  });
-  document.getElementById('lottoToggle')?.addEventListener('click', () => {
-    lottoExpanded = !lottoExpanded;
     render();
   });
   document.getElementById('addWaitingBtn')?.addEventListener('click', () => {
@@ -1776,11 +1444,6 @@ function render(){
       addMember('officer', e.target.value);
       e.target.value = '';
     }
-  });
-  document.getElementById('drawBtn')?.addEventListener('click', () => {
-    const countInput = document.getElementById('lottoCount');
-    const count = parseInt(countInput.value, 10) || 1;
-    startDraw(count);
   });
   app.querySelectorAll('.sched-btn').forEach(btn => {
     btn.addEventListener('click', (e) => {
@@ -1889,6 +1552,8 @@ function escapeHtml(str){
 
 loadAll();
 recordVisit();
+setInterval(render,60000);
 </script>
 </body>
 </html>
+
