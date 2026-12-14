@@ -768,9 +768,10 @@ async function saveRoster(){
   }
 }
 
-async function saveWeekSchedules(){
+async function saveWeekSchedules(weekKey){
   try{
-    await db.ref('weekSchedules').set(weekSchedules);
+    if(weekKey) await db.ref('weekSchedules/'+weekKey).set(weekSchedules[weekKey]);
+    else await db.ref('weekSchedules').set(weekSchedules);
   }catch(e){
     lastError = '저장 실패(스케줄): ' + (e && e.message ? e.message : String(e));
     render();
@@ -1002,7 +1003,7 @@ function assignDay(weekKey, dayKey, runKey, personId){
   const newManualCleared = (entry.manualCleared || []).filter(k => k !== `${dayKey}:${runKey}` && k !== dayKey);
   weekSchedules = { ...weekSchedules, [weekKey]: { ...entry, days:newDays, manualCleared:newManualCleared } };
   openAssignDay = null;
-  saveWeekSchedules();
+  saveWeekSchedules(weekKey);
   render();
 }
 
@@ -1015,7 +1016,7 @@ function unassignDay(weekKey, dayKey, runKey){
   const newManualCleared = Array.from(new Set([...(entry.manualCleared || []), `${dayKey}:${runKey}`]));
   weekSchedules = { ...weekSchedules, [weekKey]: { ...entry, days:newDays, manualCleared:newManualCleared } };
   openAssignDay = null;
-  saveWeekSchedules();
+  saveWeekSchedules(weekKey);
   render();
 }
 
@@ -1055,7 +1056,7 @@ function autoFillWeek(weekKey, previous){
 function ensureRotation(nextWeekKey){
   // 기존 5번 버전의 첫 자동 배정은 시작점으로 보존한다.
   const keys = Object.keys(weekSchedules).filter(k => k <= nextWeekKey && [5,6].includes(weekSchedules[k]?.rotationVersion)).sort();
-  let key = keys[0] || nextWeekKey;
+  let key = weekSchedules['2026-12-14'] ? '2026-12-14' : (keys[0] || shiftWeekKey(nextWeekKey,-1));
   let previous = null, changed = false;
   while(key <= nextWeekKey){
     if(!weekSchedules[key]){ autoFillWeek(key,previous); changed = true; }
@@ -1135,7 +1136,7 @@ function render(){
     if(ensureRotation(nextWeekKey)){
       for(const key of Object.keys(weekSchedules).filter(k=>weekSchedules[k] !== existing[k])){
         const generated = weekSchedules[key];
-        db.ref('weekSchedules/'+key).transaction(current=>{ if(!current) return generated; if(key === "2026-12-21" && generated.rotationRepair20261221 && !current.rotationRepair20261221 && JSON.stringify(current) === JSON.stringify(existing[key])) return generated; return; }).catch(e=>{lastError='자동 배정 저장 실패: '+e.message;});
+        db.ref('weekSchedules/'+key).transaction(current=>{ if(!current) return generated; if(key === "2026-12-21" && generated.rotationRepair20261221 && !current.rotationRepair20261221 && JSON.stringify(current) === JSON.stringify(existing[key])) return generated; return; }).catch(e=>{lastError='자동 배정 저장 실패: '+e.message; render();});
       }
     }
   }
@@ -1155,7 +1156,7 @@ function render(){
       const isToday = offsetWeeks === 0 && idx === todayIdx;
       let runHtml = '';
       ['first','second'].forEach((runKey, runIdx) => {
-        if(!weekUsesDualRun && runKey === 'second') return;
+        if(offsetWeeks < 0 && !weekUsesDualRun && runKey === 'second') return;
         const info = slots[runKey];
         const runLabel = runIdx === 0 ? '1차' : '2차';
         const assignKey = `${weekKey}:${def.key}:${runKey}`;
